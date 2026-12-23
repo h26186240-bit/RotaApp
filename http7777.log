@@ -1,0 +1,31 @@
+127.0.0.1 - - [23/Dec/2026 22:02:18] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:02:19] "GET /maplibre-gl.css HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:02:19] "GET /data_izmir.js HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:02:19] "GET /maplibre-gl.js HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:02:19] "GET /app.js HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:02:20] "GET /sw.js HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:02:20] code 404, message File not found
+127.0.0.1 - - [23/Dec/2026 22:02:20] "GET /icon.png HTTP/1.1" 404 -
+127.0.0.1 - - [23/Dec/2026 22:02:21] "GET /index.html HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:02:21] "GET /manifest.json HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:02:21] code 404, message File not found
+127.0.0.1 - - [23/Dec/2026 22:02:21] "GET /icon.png HTTP/1.1" 404 -
+127.0.0.1 - - [23/Dec/2026 22:02:21] code 404, message File not found
+127.0.0.1 - - [23/Dec/2026 22:02:21] "GET /icon.png HTTP/1.1" 404 -
+127.0.0.1 - - [23/Dec/2026 22:02:21] code 404, message File not found
+127.0.0.1 - - [23/Dec/2026 22:02:21] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [23/Dec/2026 22:04:31] "GET /index.html HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:04:31] "GET /app.js HTTP/1.1" 304 -
+127.0.0.1 - - [23/Dec/2026 22:04:31] code 404, message File not found
+127.0.0.1 - - [23/Dec/2026 22:04:31] "GET /icon.png HTTP/1.1" 404 -
+127.0.0.1 - - [23/Dec/2026 22:04:32] code 404, message File not found
+127.0.0.1 - - [23/Dec/2026 22:04:32] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [23/Dec/2026 22:04:33] "GET /index.html HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:04:33] "GET /index.html HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:04:33] "GET /maplibre-gl.css HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:04:33] "GET /sw.js HTTP/1.1" 304 -
+127.0.0.1 - - [23/Dec/2026 22:04:33] "GET /index.html HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:04:34] "GET /app.js HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:04:34] "GET /data_izmir.js HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:04:34] "GET /maplibre-gl.js HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 22:04:34] "GET /maplibre-gl.css HTTP/1.1" 200 -

@@ -1,0 +1,418 @@
+const LS_KEY = 'rotaizmir_temiz_v1';
+let state = JSON.parse(localStorage.getItem(LS_KEY) || 'null') || {
+  haritaMod: 'vektor',
+  mapboxToken: '',
+  dukkan: { lat: 38.3925, lng: 27.1145, ad: 'Dükkan Merkezi' },
+  duraklar: [],
+  bolgeler: JSON.parse(JSON.stringify(window.IZMIR_DATA.ilceler))
+};
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(()=>{});
+
+let map = null, markers = [], dukkanMarker = null, gpsMarker = null, canliGps = null, dinliyor = false, recog = null;
+function kaydet() { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+function bildirim(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.display = 'block';
+  clearTimeout(window._tTmr); window._tTmr = setTimeout(() => t.style.display = 'none', 2600);
+}
+
+function stilOlustur(mod) {
+  
+  if (mod === "uydu") return { version: 8, sources: { u: { type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 18 }, e: { type: "raster", tiles: ["https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 18 } }, layers: [{ id: "ul", type: "raster", source: "u" }, { id: "el", type: "raster", source: "e" }] };
+  if (mod === "mapbox" && state.mapboxToken) return "https://api.mapbox.com/styles/v1/mapbox/navigation-night-v1?access_token=" + state.mapboxToken;
+  return { version: 8, sources: { v: { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256, maxzoom: 19 } }, layers: [{ id: "vl", type: "raster", source: "v" }] };
+}
+function dairePoligon(lng, lat, km) {
+  const pts = [];
+  for (let i = 0; i <= 36; i++) {
+    const a = (i * 10) * Math.PI / 180;
+    const dLat = (km / 111.32) * Math.sin(a);
+    const dLng = (km / (111.32 * Math.cos(lat * Math.PI / 180))) * Math.cos(a);
+    pts.push([lng + dLng, lat + dLat]);
+  }
+  return [pts];
+}
+
+function haritaKatmanlariYukle() {
+  const cv = document.querySelector("#map canvas");
+  if (cv) cv.style.filter = (state.haritaMod === "mapbox" && !state.mapboxToken) ? "invert(90%) hue-rotate(180deg) brightness(95%)" : "none";
+  if (!map) return;
+  const pasifFeatures = state.bolgeler.filter(b => !b.aktif).map(b => ({
+    type: 'Feature',
+    geometry: { type: 'Polygon', coordinates: dairePoligon(b.lng, b.lat, b.yaricapKm || 6) },
+    properties: { ad: b.ad }
+  }));
+  if (!map.getSource('pasif-bolge')) {
+    map.addSource('pasif-bolge', { type: 'geojson', data: { type: 'FeatureCollection', features: pasifFeatures } });
+    map.addLayer({ id: 'pasif-fill', type: 'fill', source: 'pasif-bolge', paint: { 'fill-color': '#02040a', 'fill-opacity': 0.72 } });
+    map.addLayer({ id: 'pasif-line', type: 'line', source: 'pasif-bolge', paint: { 'line-color': '#334155', 'line-width': 1.5, 'line-dasharray': [2, 2] } });
+  } else {
+    map.getSource('pasif-bolge').setData({ type: 'FeatureCollection', features: pasifFeatures });
+  }
+
+  const coords = state.duraklar.length ? [[state.dukkan.lng, state.dukkan.lat], ...state.duraklar.map(d => [d.lng, d.lat])] : [];
+  const geoRota = { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } };
+  if (!map.getSource('rota-src')) {
+    map.addSource('rota-src', { type: 'geojson', data: geoRota });
+    map.addLayer({ id: 'rota-glow', type: 'line', source: 'rota-src', paint: { 'line-color': '#22c55e', 'line-width': 8, 'line-opacity': 0.3 } });
+    map.addLayer({ id: 'rota-line', type: 'line', source: 'rota-src', paint: { 'line-color': '#4ade80', 'line-width': 4 } });
+  } else {
+    map.getSource('rota-src').setData(geoRota);
+  }
+  pinleriCiz();
+}
+
+function haritaBaslat() {
+  map = new maplibregl.Map({
+    container: 'map',
+    style: stilOlustur(state.haritaMod),
+    center: [state.dukkan.lng, state.dukkan.lat],
+    zoom: 14.5,
+    pitch: 45,
+    maxZoom: 21
+  });
+  map.on('style.load', haritaKatmanlariYukle);
+  map.on('contextmenu', e => {
+    state.dukkan = { lat: +e.lngLat.lat.toFixed(6), lng: +e.lngLat.lng.toFixed(6), ad: 'Seçilen Dükkan' };
+    kaydet(); haritaKatmanlariYukle(); bildirim('📍 Dükkan merkezi güncellendi');
+  });
+}
+
+function haritaModDegis(mod) {
+  if (false) {
+    sekmeAc('ayar');
+    bildirim('Önce Ayarlar sekmesinden ücretsiz Mapbox anahtarı girin');
+    return;
+  }
+  state.haritaMod = mod; kaydet();
+  document.querySelectorAll('.mod-btn').forEach(b => b.classList.remove('aktif'));
+  document.getElementById('mod-' + mod)?.classList.add('aktif');
+  map.setStyle(stilOlustur(mod)); document.getElementById("map").style.filter = (mod === "mapbox" && !state.mapboxToken) ? "invert(1) hue-rotate(180deg) brightness(0.88) contrast(1.35)" : "none";
+}
+
+let egim3d = true, yonKilidi = false, rotaAktif = false, tamEkran = false, cekmeceKucuk = false;
+function egimToggle() {
+  egim3d = !egim3d;
+  map.easeTo({ pitch: egim3d ? 48 : 0, duration: 400 });
+  const b = document.getElementById('btn-egim');
+  b.textContent = egim3d ? '📐 Kuşbakışı' : '🏢 3D Eğim';
+  b.classList.toggle('aktif', egim3d);
+}
+function yonKilidiToggle() {
+  yonKilidi = !yonKilidi;
+  if (!yonKilidi) map.easeTo({ bearing: 0, duration: 400 });
+  document.getElementById('btn-yon').classList.toggle('aktif', yonKilidi);
+  bildirim(yonKilidi ? '🧭 Sürüş yönü kilidi açık' : '🧭 Kuzey yönü serbest');
+}
+function haritaOdakla() {
+  const hedef = canliGps || state.dukkan;
+  map.flyTo({ center: [hedef.lng, hedef.lat], zoom: 16, pitch: egim3d ? 48 : 0 });
+}
+function tamEkranToggle() {
+  tamEkran = !tamEkran;
+  document.getElementById('alt-panel').style.display = tamEkran ? 'none' : 'flex';
+  document.getElementById('harita-alani').classList.toggle('tam', tamEkran);
+  document.getElementById('btn-tamekran').textContent = tamEkran ? '🗗 Küçült' : '⛶ Tam Ekran';
+  setTimeout(() => map && map.resize(), 260);
+}
+function cekmeceToggle() {
+  cekmeceKucuk = !cekmeceKucuk;
+  document.getElementById('alt-panel').classList.toggle('kucuk', cekmeceKucuk);
+  document.getElementById('btn-cekmece').textContent = cekmeceKucuk ? '⌃ Aç' : '⌄ Küçült';
+  setTimeout(() => map && map.resize(), 260);
+}
+function rotaBaslaToggle() {
+  rotaAktif = !rotaAktif;
+  const b = document.getElementById('btn-basla');
+  b.textContent = rotaAktif ? '⏸ Durdur' : '🚀 Başla';
+  b.style.background = rotaAktif ? 'linear-gradient(135deg,#dc2626,#ef4444)' : 'linear-gradient(135deg,#16a34a,#22c55e)';
+  b.style.color = rotaAktif ? '#fff' : '#000';
+  if (rotaAktif && state.duraklar.length) {
+    cekmeceKucuk = true;
+    document.getElementById('alt-panel').classList.add('kucuk');
+    document.getElementById('btn-cekmece').textContent = '⌃ Aç';
+    setTimeout(() => map && map.resize(), 260);
+    haritaOdakla();
+    bildirim('🚀 Rota takibi başladı!');
+  }
+}
+function kuryeGpsCiz() {
+  if (!map || !canliGps) return;
+  if (!gpsMarker) {
+    const el = document.createElement('div');
+    el.innerHTML = '🛵';
+    el.style.cssText = 'width:32px;height:32px;border-radius:50%;background:#2563eb;border:2.5px solid #fff;display:flex;align-items:center;justify-content:center;font-size:17px;box-shadow:0 0 14px #38bdf8';
+    gpsMarker = new maplibregl.Marker({ element: el }).setLngLat([canliGps.lng, canliGps.lat]).addTo(map);
+  } else {
+    gpsMarker.setLngLat([canliGps.lng, canliGps.lat]);
+  }
+  if (rotaAktif) {
+    const opt = { center: [canliGps.lng, canliGps.lat], duration: 500 };
+    if (yonKilidi && typeof canliGps.heading === 'number' && !isNaN(canliGps.heading)) opt.bearing = canliGps.heading;
+    map.easeTo(opt);
+  }
+}
+
+function pinleriCiz() {
+  if (!map) return;
+  markers.forEach(m => m.remove()); markers = [];
+  if (dukkanMarker) dukkanMarker.remove();
+  const dEl = document.createElement('div');
+  dEl.innerHTML = '🏰'; dEl.style.fontSize = '28px'; dEl.style.cssText = 'font-size:24px;filter:drop-shadow(0 2px 6px #000)';
+  dukkanMarker = new maplibregl.Marker({ element: dEl }).setLngLat([state.dukkan.lng, state.dukkan.lat]).addTo(map);
+  state.duraklar.forEach((d, idx) => {
+    const el = document.createElement('div');
+    el.textContent = idx + 1;
+    el.style.cssText = `width:28px;height:28px;border-radius:50%;background:${idx===0?'#22c55e':'#f59e0b'};color:#000;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,.8)`;
+    markers.push(new maplibregl.Marker({ element: el }).setLngLat([d.lng, d.lat]).addTo(map));
+  });
+  arayuzGuncelle();
+}
+
+function dukkanMerkezGps() {
+  if (!navigator.geolocation) return bildirim('GPS desteklenmiyor');
+  bildirim('📍 Konum alınıyor...');
+  navigator.geolocation.getCurrentPosition(p => {
+    state.dukkan = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), ad: 'Dükkan Merkezi (GPS)' };
+    kaydet(); map.flyTo({ center: [state.dukkan.lng, state.dukkan.lat], zoom: 14.5 });
+    haritaKatmanlariYukle(); bildirim('✅ Dükkan merkezi güncellendi');
+  }, () => bildirim('Konum izni alınamadı'));
+}
+
+function sesliDinleToggle() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return bildirim('Tarayıcı sesli girişi desteklemiyor');
+  const btn = document.getElementById('btn-mik');
+  if (dinliyor && recog) { recog.stop(); return; }
+  recog = new SR(); recog.lang = 'tr-TR'; recog.interimResults = false;
+  recog.onstart = () => { dinliyor = true; btn.classList.add('dinliyor'); };
+  recog.onend = () => { dinliyor = false; btn.classList.remove('dinliyor'); };
+  recog.onresult = e => {
+    const txt = e.results[0][0].transcript;
+    document.getElementById('inp-adres').value = txt;
+    bildirim('🎙️ Algılandı: ' + txt);
+  };
+  recog.start();
+}
+
+function trSayiCevir(s) {
+  const b = {bir:1,iki:2,üç:3,uc:3,dört:4,dort:4,beş:5,bes:5,altı:6,alti:6,yedi:7,sekiz:8,dokuz:9};
+  const o = {on:10,yirmi:20,otuz:30,kırk:40,kirk:40,elli:50,altmış:60,altmis:60,yetmiş:70,yetmis:70,seksen:80,doksan:90};
+  return s.replace(/\b(yirmi|otuz|kırk|kirk|elli|altmış|altmis|yetmiş|yetmis|seksen|doksan)\s+(bir|iki|üç|uc|dört|dort|beş|bes|altı|alti|yedi|sekiz|dokuz)\b/gi, (_, x, y) => String(o[x.toLowerCase()] + b[y.toLowerCase()]))
+          .replace(/\b(on|yirmi|otuz|kırk|kirk|elli|altmış|altmis|yetmiş|yetmis|seksen|doksan)\b/gi, (_, x) => String(o[x.toLowerCase()]))
+          .replace(/\b(bir|iki|üç|uc|dört|dort|beş|bes|altı|alti|yedi|sekiz|dokuz)\b/gi, (_, x) => String(b[x.toLowerCase()]));
+}
+
+function sokakKapiAyir(ham) {
+  let t = trSayiCevir(ham.trim()).replace(/numara|no[:\.]?|bina|kapı|kapi/gi, ' No:');
+  let bulunanMah = '';
+  for (const b of state.bolgeler.filter(x => x.aktif)) {
+    const pasif = b.pasifMahalleler || [];
+    for (const m of b.mahalleler) {
+      if (!pasif.includes(m) && t.toLowerCase().includes(m.toLowerCase())) {
+        bulunanMah = m;
+        t = t.replace(new RegExp(m + '\\s*(mahallesi|mah\\.?)?', 'gi'), '').trim();
+        break;
+      }
+    }
+    if (bulunanMah) break;
+  }
+  const kapiM = t.match(/No:\s*(\d+[a-zA-Z]?)|(?:sokak|sk|cadde|cd)\s+(\d+[a-zA-Z]?)\b/i);
+  const kapi = kapiM ? (kapiM[1] || kapiM[2]) : '';
+  const sokM = t.match(/(\d+(?:\/\d+)?)\s*(?:sokak|sk)?/i);
+  const sokak = sokM ? `${sokM[1]} Sokak` : t.replace(/No:.*/i, '').trim();
+  const tam = [bulunanMah ? bulunanMah + ' Mah.' : '', sokak, kapi ? 'No:' + kapi : ''].filter(Boolean).join(' ');
+  return { sokak, kapi, mahalle: bulunanMah, tam };
+}
+
+async function adresKoordinatBul(parca) {
+  const aktifler = state.bolgeler.filter(b => b.aktif);
+  let yakinIlce = aktifler[0]?.ad || 'Karabağlar', minD = 999999;
+  aktifler.forEach(b => {
+    const d = Math.hypot(b.lat - state.dukkan.lat, b.lng - state.dukkan.lng);
+    if (d < minD) { minD = d; yakinIlce = b.ad; }
+  });
+  const bolgeEk = parca.mahalle ? `${parca.mahalle}, ${yakinIlce}` : yakinIlce;
+  const sorgular = [];
+  if (parca.kapi) sorgular.push({ q: `${parca.sokak} ${parca.kapi}, ${bolgeEk}, İzmir`, tip: 'Kapı No' });
+  sorgular.push({ q: `${parca.sokak}, ${bolgeEk}, İzmir`, tip: 'Sokak Merkezi' });
+  const uPh = "https://photon." + "komoot." + "io/api/";
+  for (const s of sorgular) {
+    try {
+      const r = await fetch(`${uPh}?q=${encodeURIComponent(s.q)}&lat=${state.dukkan.lat}&lon=${state.dukkan.lng}&limit=1`);
+      const d = await r.json();
+      const feat = d.features?.[0];
+      if (feat) { const [lng, lat] = feat.geometry.coordinates; return { lat, lng, tip: s.tip, ilce: bolgeEk }; }
+    } catch (e) {}
+  }
+  return { lat: state.dukkan.lat + (Math.random()-0.5)*0.008, lng: state.dukkan.lng + (Math.random()-0.5)*0.008, tip: 'Yakın Bölge', ilce: bolgeEk };
+}
+
+async function adresOnayla() {
+  const inp = document.getElementById('inp-adres');
+  const ham = inp.value.trim();
+  if (!ham) return bildirim('Önce sokak ve kapı numarası girin');
+  const parca = sokakKapiAyir(ham);
+  bildirim('🔍 Sokak aranıyor...');
+  const kon = await adresKoordinatBul(parca);
+  state.duraklar.push({ id: Date.now(), adres: parca.tam, lat: kon.lat, lng: kon.lng, tip: kon.tip, ilce: kon.ilce });
+  inp.value = ''; kaydet(); haritaKatmanlariYukle();
+  map.flyTo({ center: [kon.lng, kon.lat], zoom: 15 });
+  bildirim(`✅ Eklendi: ${parca.tam} (${kon.tip})`);
+}
+
+function mesafeKm(a, b) {
+  const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
+  const x = Math.sin(dLat/2)**2 + Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLng/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1-x));
+}
+
+function akilliSirala() {
+  if (state.duraklar.length < 2) return bildirim('Sıralamak için en az 2 paket ekleyin');
+  let kalan = [...state.duraklar], sirali = [], mevcut = canliGps || state.dukkan;
+  while (kalan.length) {
+    kalan.sort((a, b) => mesafeKm(mevcut, a) - mesafeKm(mevcut, b));
+    const sec = kalan.shift(); sirali.push(sec); mevcut = sec;
+  }
+  state.duraklar = sirali; kaydet(); haritaKatmanlariYukle();
+  bildirim('⚡ En kısa rota sırasına dizildi!');
+}
+function durakSil(id) { state.duraklar = state.duraklar.filter(d => d.id !== id); kaydet(); haritaKatmanlariYukle(); }
+function tumunuTemizle() { state.duraklar = []; kaydet(); haritaKatmanlariYukle(); bildirim('Liste temizlendi'); }
+function siradakiTeslim() { if (!state.duraklar.length) return; state.duraklar.shift(); kaydet(); haritaKatmanlariYukle(); bildirim('✅ Teslim edildi, sıradaki durağa geçildi'); }
+function googleNavAc() { const d = state.duraklar[0]; if (d) window.open(`https://www.google.com/maps/{d.lat},${d.lng}`, '_blank'); }
+
+function arayuzGuncelle() {
+  document.getElementById('paket-say').textContent = state.duraklar.length;
+  const sk = document.getElementById('siradaki-kart');
+  if (state.duraklar.length) {
+    sk.style.display = 'flex';
+    document.getElementById('sk-baslik').textContent = `SIRADAKİ DURAK #1 (${state.duraklar[0].tip})`;
+    document.getElementById('sk-adres').textContent = state.duraklar[0].adres;
+  } else sk.style.display = 'none';
+  document.getElementById('durak-listesi').innerHTML = state.duraklar.map((d, i) => `
+    <div class="durak-item">
+      <div class="sira-rozet">${i+1}</div>
+      <div style="flex:1;min-width:0">
+        <div style="font-weight:900;font-size:13px">${d.adres}</div>
+        <div style="font-size:11px;color:#94a3b8">${d.ilce} • ${d.tip} • ${mesafeKm(state.dukkan, d).toFixed(1)} km</div>
+      </div>
+      <button onclick="durakSil(${d.id})" style="background:#7f1d1d;color:#fecaca;border:none;border-radius:7px;padding:6px 8px;font-weight:900;font-size:11px">Sil</button>
+    </div>`).join('') || '<div style="text-align:center;color:#64748b;padding:24px;font-size:13px">Mikrofona basıp sokak ve kapı no söyleyin</div>';
+}
+
+function sekmeAc(ad) {
+  ['rota','bolge','ayar'].forEach(s => {
+    document.getElementById('icerik-'+s).style.display = s===ad ? 'block' : 'none';
+    document.getElementById('tab-'+s).classList.toggle('aktif', s===ad);
+  });
+  if (ad === 'bolge') bolgeCiz();
+  if (ad === 'ayar') ayarCiz();
+}
+
+let acikIlceIdx = 0;
+function bolgeCiz() {
+  const ara = (document.getElementById('ilce-ara')?.value || '').toLowerCase();
+  document.getElementById('icerik-bolge').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
+      <input id="ilce-ara" value="${ara}" oninput="bolgeCiz()" placeholder="🔍 İlçe ara..." style="background:#1e293b;border:1px solid #334155;border-radius:8px;padding:8px;color:#fff;font-size:12px" />
+      <div style="display:flex;gap:4px">
+        <input id="yeni-ilce-ad" placeholder="Yeni ilçe/il..." style="flex:1;min-width:0;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:8px;color:#fff;font-size:12px" />
+        <button onclick="yeniBolgeEkle()" style="background:#f59e0b;color:#000;border:none;border-radius:8px;padding:0 10px;font-weight:900;font-size:12px">+</button>
+      </div>
+    </div>
+    ${state.bolgeler.map((b, idx) => {
+      if (ara && !b.ad.toLowerCase().includes(ara)) return '';
+      if (!b.pasifMahalleler) b.pasifMahalleler = [];
+      const aktifMahSay = b.mahalleler.filter(m => !b.pasifMahalleler.includes(m)).length;
+      const acik = acikIlceIdx === idx;
+      return `<div style="background:#1e293b;border:1px solid ${b.aktif?'#22c55e':'#334155'};border-radius:10px;padding:8px 10px;margin-bottom:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <div onclick="acikIlceIdx = (${acik} ? -1 : ${idx}); bolgeCiz()" style="flex:1;cursor:pointer">
+            <span style="font-weight:900;font-size:13px">${acik?'▼':'▶'} ${b.ad}</span>
+            <span style="font-size:11px;color:#94a3b8;margin-left:4px">(${aktifMahSay}/${b.mahalleler.length} Mah.)</span>
+          </div>
+          <button onclick="bolgeToggle(${idx})" style="background:${b.aktif?'#16a34a':'#334155'};color:#fff;border:none;border-radius:7px;padding:5px 10px;font-weight:900;font-size:11px">${b.aktif?'AKTİF':'PASİF (Karanlık)'}</button>
+        </div>
+        ${acik ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #334155">
+          <div style="display:flex;gap:5px;margin-bottom:8px">
+            <input id="mah-inp-${idx}" placeholder="${b.ad} için yeni mahalle ekle..." style="flex:1;background:#0f172a;border:1px solid #334155;border-radius:6px;padding:6px 8px;color:#fff;font-size:11px" />
+            <button onclick="mahalleEkle(${idx})" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-weight:800;font-size:11px">+ Ekle</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;max-height:170px;overflow-y:auto">
+            ${b.mahalleler.map(m => {
+              const kapali = b.pasifMahalleler.includes(m);
+              return `<button onclick="mahalleToggle(${idx}, '${m.replace(/'/g,"\\'")}')" style="background:${kapali?'#0f172a':'#064e3b'};color:${kapali?'#64748b':'#6ee7b7'};border:1px solid ${kapali?'#334155':'#10b981'};border-radius:6px;padding:4px 8px;font-size:11px;font-weight:700;text-decoration:${kapali?'line-through':'none'}">${kapali?'✕':'✓'} ${m}</button>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+      </div>`;
+    }).join('')}`;
+}
+
+function bolgeToggle(idx) { state.bolgeler[idx].aktif = !state.bolgeler[idx].aktif; kaydet(); haritaKatmanlariYukle(); bolgeCiz(); }
+function mahalleToggle(idx, mah) {
+  const b = state.bolgeler[idx];
+  if (!b.pasifMahalleler) b.pasifMahalleler = [];
+  if (b.pasifMahalleler.includes(mah)) b.pasifMahalleler = b.pasifMahalleler.filter(x => x !== mah);
+  else b.pasifMahalleler.push(mah);
+  kaydet(); bolgeCiz();
+}
+function mahalleEkle(idx) { const v = document.getElementById('mah-inp-'+idx).value.trim(); if(!v)return; state.bolgeler[idx].mahalleler.unshift(v); kaydet(); bolgeCiz(); bildirim(v + ' eklendi'); }
+function yeniBolgeEkle() {
+  const ad = document.getElementById('yeni-ilce-ad').value.trim(); if(!ad)return;
+  state.bolgeler.unshift({ id: 'b_'+Date.now(), ad, aktif: true, lat: state.dukkan.lat, lng: state.dukkan.lng, yaricapKm: 6, mahalleler: [], pasifMahalleler: [] });
+  acikIlceIdx = 0; kaydet(); haritaKatmanlariYukle(); bolgeCiz(); bildirim(ad + ' eklendi');
+}
+
+function ayarCiz() {
+  document.getElementById('icerik-ayar').innerHTML = `
+    <div style="background:#1e293b;border-radius:10px;padding:10px;margin-bottom:8px">
+      <div style="font-weight:900;font-size:13px;color:#fbbf24;margin-bottom:6px">📍 Aktif Dükkan Merkezi</div>
+      <div style="font-size:12px;color:#cbd5e1;margin-bottom:8px">Enlem: ${state.dukkan.lat} • Boylam: ${state.dukkan.lng}<br><small style="color:#94a3b8">(Haritada noktaya basılı tutarak da dükkan seçebilirsiniz)</small></div>
+      <button onclick="dukkanMerkezGps()" style="width:100%;background:#0284c7;color:#fff;border:none;border-radius:8px;padding:9px;font-weight:900;font-size:12px">📍 Şu Anki GPS Konumumu Dükkan Yap</button>
+    </div>
+    <div style="background:#1e293b;border-radius:10px;padding:10px">
+      <div style="font-weight:900;font-size:13px;color:#fbbf24;margin-bottom:6px">🗺️ Mapbox 3D Pro Anahtarı (İsteğe Bağlı)</div>
+      <input id="inp-mb-token" value="${state.mapboxToken||''}" placeholder="pk.eyJ1..." style="width:100%;background:#0f172a;border:1px solid #334155;border-radius:8px;padding:8px;color:#fff;font-size:12px;margin-bottom:8px" />
+      <button onclick="state.mapboxToken=document.getElementById('inp-mb-token').value.trim();kaydet();bildirim('Anahtar kaydedildi')" style="width:100%;background:#16a34a;color:#fff;border:none;border-radius:8px;padding:9px;font-weight:900;font-size:12px">💾 Kaydet</button>
+    </div>`;
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  haritaBaslat();
+  if (navigator.geolocation) navigator.geolocation.watchPosition(p => { canliGps = { lat: p.coords.latitude, lng: p.coords.longitude, heading: p.coords.heading }; kuryeGpsCiz(); }, ()=>{}, { enableHighAccuracy: true });
+});
+
+if (typeof arayuzGuncelle === 'function') arayuzGuncelle();
+
+function ayarCiz() {
+  document.getElementById("icerik-ayar").innerHTML = `
+    <div style="background:#0b1120;border:1.5px solid #334155;border-radius:14px;padding:12px">
+      <div style="font-size:12px;font-weight:900;color:#f87171;margin-bottom:10px">📍 DÜKKAN KONUM</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+        <input id="ayar-lat" type="number" step="any" value="${state.dukkan.lat}" style="width:100%;background:#1e293b;border:1px solid #334155;border-radius:9px;padding:10px;color:#fff;font-size:13px;font-weight:800;outline:none" />
+        <input id="ayar-lng" type="number" step="any" value="${state.dukkan.lng}" style="width:100%;background:#1e293b;border:1px solid #334155;border-radius:9px;padding:10px;color:#fff;font-size:13px;font-weight:800;outline:none" />
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <button onclick="ayarGpsAl()" style="background:#1d4ed8;color:#fff;border:none;border-radius:9px;padding:11px;font-weight:900;font-size:13px">📡 GPS Al</button>
+        <button onclick="ayarKonumKaydet()" style="background:#16a34a;color:#fff;border:none;border-radius:9px;padding:11px;font-weight:900;font-size:13px">💾 Kaydet</button>
+      </div>
+    </div>`;
+}
+function ayarGpsAl() {
+  navigator.geolocation.getCurrentPosition(p => {
+    document.getElementById("ayar-lat").value = p.coords.latitude.toFixed(6);
+    document.getElementById("ayar-lng").value = p.coords.longitude.toFixed(6);
+    bildirim("📍 GPS alındı, Kaydet butonuna basın");
+  }, () => bildirim("GPS alınamadı"), { enableHighAccuracy: true });
+}
+function ayarKonumKaydet() {
+  const a = parseFloat(document.getElementById("ayar-lat").value);
+  const b = parseFloat(document.getElementById("ayar-lng").value);
+  if (!isNaN(a) && !isNaN(b)) {
+    state.dukkan = { lat: +a.toFixed(6), lng: +b.toFixed(6), ad: "Dükkan Merkezi" };
+    kaydet(); haritaKatmanlariYukle(); haritaOdakla();
+    bildirim("✅ Dükkan konumu kaydedildi");
+  }
+}

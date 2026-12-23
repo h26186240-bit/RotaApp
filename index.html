@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-title" content="RotaApp">
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<meta name="theme-color" content="#090d16" />
+<link rel="manifest" href="manifest.json" />
+<title>Rotaİzmir • Kişisel Kurye Rota</title>
+<link href="maplibre-gl.css" rel="stylesheet" />
+<script src="maplibre-gl.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:#090d16;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+#harita-alani{position:relative;flex:1.25;min-height:42%;background:#05080f;transition:flex .25s ease}
+#harita-alani.tam{flex:1 1 100%}
+#map{width:100%;height:100%}
+.ust-bar{position:absolute;top:8px;left:8px;right:8px;z-index:10;display:flex;justify-content:space-between;align-items:center;gap:5px;pointer-events:none}
+.ust-bar>*{pointer-events:auto}
+.mod-grup{display:flex;background:rgba(15,23,42,.92);border:1px solid #334155;border-radius:10px;padding:3px;gap:2px}
+.mod-btn{background:transparent;color:#94a3b8;border:none;border-radius:7px;padding:5px 7px;font-size:11px;font-weight:800;cursor:pointer}
+.mod-btn.aktif{background:#f59e0b;color:#000}
+.sag-ust{display:flex;gap:5px}
+.merkez-btn{background:rgba(15,23,42,.92);color:#38bdf8;border:1px solid #0284c7;border-radius:9px;padding:6px 8px;font-size:11px;font-weight:900;cursor:pointer}
+.basla-btn{background:linear-gradient(135deg,#16a34a,#22c55e);color:#000;border:none;border-radius:9px;padding:6px 10px;font-size:11px;font-weight:900;cursor:pointer}
+.sol-araclar{position:absolute;top:50px;left:8px;z-index:10;display:flex;flex-direction:column;gap:6px}
+.arac-btn{background:rgba(15,23,42,.92);color:#f8fafc;border:1.5px solid #334155;border-radius:10px;padding:7px 9px;font-size:11px;font-weight:800;text-align:left;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.6)}
+.arac-btn.aktif{border-color:#f59e0b;color:#fde68a}
+.siradaki-kart{position:absolute;bottom:8px;left:8px;right:8px;z-index:10;background:rgba(15,23,42,.95);border:1.5px solid #22c55e;border-radius:12px;padding:8px 10px;display:none;align-items:center;justify-content:space-between;gap:8px}
+#alt-panel{flex:1;display:flex;flex-direction:column;background:#0f172a;border-top:2px solid #1e293b;overflow:hidden;transition:flex .25s ease}
+#alt-panel.kucuk{flex:0 0 38px}
+.cekmece-ust{display:flex;align-items:center;justify-content:space-between;background:#090d16;border-bottom:1px solid #1e293b;padding:0 6px}
+.sekme-bar{display:flex;flex:1}
+.sek-btn{background:transparent;color:#94a3b8;border:none;padding:9px 8px;font-size:11px;font-weight:900;border-bottom:2px solid transparent;cursor:pointer}
+.sek-btn.aktif{color:#fbbf24;border-bottom-color:#f59e0b;background:#0f172a}
+.cekmece-btn{background:#1e293b;color:#cbd5e1;border:1px solid #334155;border-radius:7px;padding:4px 8px;font-size:11px;font-weight:800;cursor:pointer}
+.icerik{flex:1;overflow-y:auto;padding:10px}
+.giris-kutu{display:flex;gap:6px;margin-bottom:8px}
+.giris-kutu input{flex:1;background:#1e293b;border:1.5px solid #334155;border-radius:10px;padding:10px 12px;color:#fff;font-size:14px;font-weight:700;outline:none}
+.mik-btn{width:46px;border-radius:10px;border:none;background:linear-gradient(135deg,#dc2626,#ef4444);color:#fff;font-size:20px;cursor:pointer}
+.mik-btn.dinliyor{background:linear-gradient(135deg,#16a34a,#22c55e)}
+.aksiyon-row{display:grid;grid-template-columns:1.3fr 1fr .65fr;gap:6px;margin-bottom:8px}
+.btn-onay{background:linear-gradient(135deg,#16a34a,#22c55e);color:#000;border:none;border-radius:10px;padding:10px;font-weight:900;font-size:12px}
+.btn-sirala{background:linear-gradient(135deg,#f59e0b,#d97706);color:#000;border:none;border-radius:10px;padding:10px;font-weight:900;font-size:12px}
+.btn-temiz{background:#1e293b;color:#f87171;border:1px solid #7f1d1d;border-radius:10px;padding:10px;font-weight:900;font-size:12px}
+.durak-item{background:#1e293b;border:1px solid #334155;border-radius:10px;padding:8px 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sira-rozet{width:26px;height:26px;border-radius:50%;background:#f59e0b;color:#000;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.toast{position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:999;background:#0f172a;color:#fde68a;border:1.5px solid #f59e0b;border-radius:10px;padding:8px 14px;font-size:12px;font-weight:800;display:none}
+</style>
+</head>
+<body>
+<div id="toast" class="toast"></div>
+<div id="harita-alani">
+  <div class="ust-bar">
+    <div class="mod-grup">
+      <button class="mod-btn aktif" id="mod-vektor" onclick="haritaModDegis('vektor')">3D Vektör</button>
+      <button class="mod-btn" id="mod-uydu" onclick="haritaModDegis('uydu')">Uydu</button>
+      <button class="mod-btn" id="mod-mapbox" onclick="haritaModDegis('mapbox')">Gece / Pro</button>
+    </div>
+    <div class="sag-ust">
+      <button class="merkez-btn" onclick="dukkanMerkezGps()">📍 Dükkan</button>
+      <button class="basla-btn" id="btn-basla" onclick="rotaBaslaToggle()">🚀 Başla</button>
+    </div>
+  </div>
+  <div class="sol-araclar">
+    <button class="arac-btn aktif" id="btn-egim" onclick="egimToggle()">📐 Kuşbakışı</button>
+    <button class="arac-btn" id="btn-yon" onclick="yonKilidiToggle()">🧭 Yön Kilidi</button>
+    <button class="arac-btn" onclick="haritaOdakla()">🎯 Odakla</button>
+    <button class="arac-btn" id="btn-tamekran" onclick="tamEkranToggle()">⛶ Tam Ekran</button>
+  </div>
+  <div id="map"></div>
+  <div id="siradaki-kart" class="siradaki-kart">
+    <div style="flex:1;min-width:0">
+      <div style="font-size:10px;color:#4ade80;font-weight:900" id="sk-baslik">SIRADAKİ DURAK #1</div>
+      <div style="font-size:14px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="sk-adres">-</div>
+    </div>
+    <div style="display:flex;gap:6px">
+      <button onclick="googleNavAc()" style="background:#2563eb;color:#fff;border:none;border-radius:8px;padding:8px 10px;font-weight:900;font-size:12px">🧭 Git</button>
+      <button onclick="siradakiTeslim()" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:8px 10px;font-weight:900;font-size:12px">✅ Teslim</button>
+    </div>
+  </div>
+</div>
+
+<div id="alt-panel">
+  <div class="cekmece-ust">
+    <div class="sekme-bar">
+      <button class="sek-btn aktif" id="tab-rota" onclick="sekmeAc('rota')">📦 Paket (<span id="paket-say">0</span>)</button>
+      <button class="sek-btn" id="tab-bolge" onclick="sekmeAc('bolge')">🗺️ Bölge</button>
+      <button class="sek-btn" id="tab-ayar" onclick="sekmeAc('ayar')">⚙️ Ayar</button>
+    </div>
+    <button class="cekmece-btn" id="btn-cekmece" onclick="cekmeceToggle()">⌄ Küçült</button>
+  </div>
+  <div id="icerik-rota" class="icerik">
+    <div class="giris-kutu">
+      <input id="inp-adres" placeholder="Sokak No ve Kapı No söyle veya yaz..." onkeydown="if(event.key==='Enter')adresOnayla()" />
+      <button id="btn-mik" class="mik-btn" onclick="sesliDinleToggle()">🎙️</button>
+    </div>
+    <div id="canli-onizleme" style="min-height:24px;font-size:12px;font-weight:800;margin-bottom:8px;padding:5px 8px;border-radius:8px;background:#090d16;border:1px solid #1e293b;color:#94a3b8">📌 Sokak ve bina no yazın...</div>
+    <div class="aksiyon-row">
+      <button class="btn-onay" onclick="adresOnayla()">✅ Onayla &amp; Devam</button>
+      <button class="btn-sirala" onclick="akilliSirala()">⚡ Akıllı Sırala</button>
+      <button class="btn-temiz" onclick="tumunuTemizle()">🗑️</button>
+    </div>
+    <div id="durak-listesi"></div>
+  </div>
+  <div id="icerik-bolge" class="icerik" style="display:none"></div>
+  <div id="icerik-ayar" class="icerik" style="display:none"></div>
+</div>
+
+<script src="data_izmir.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
