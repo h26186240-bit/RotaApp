@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Sürüş Modu</title>
+  <link href="https://unpkg.com" rel="stylesheet" />
+  <script src="https://unpkg.com"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0a1529; }
+    #map {
+      width: 100%;
+      height: 100%;
+      filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(95%);
+    }
+    .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right {
+      display: none !important;
+    }
+    .driver-marker {
+      width: 44px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: invert(92%) hue-rotate(180deg); /* Harita filtresini ikonda nötrler */
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <script>
+    // İzmir Konak varsayılan başlangıç koordinatı
+    let currentPos = [27.1362, 38.4237];
+    let lastPos = null;
+    let currentBearing = 0;
+
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: {
+        version: 8,
+        sources: {
+          osm: {
+            type: 'raster',
+            tiles: ['https://openstreetmap.org{z}/{x}/{y}.png'],
+            tileSize: 256,
+            attribution: ''
+          }
+        },
+        layers: [{ id: 'osm-layer', type: 'raster', source: 'osm' }]
+      },
+      center: currentPos,
+      zoom: 17.8,
+      pitch: 65,
+      bearing: 0,
+      padding: { top: 400, bottom: 0, left: 0, right: 0 },
+      attributionControl: false
+    });
+
+    // Kurye / Araç İkonu (Haritaya yapışık)
+    const el = document.createElement('div');
+    el.className = 'driver-marker';
+    el.innerHTML = `
+      <svg viewBox="0 0 64 64" width="44" height="44">
+        <circle cx="32" cy="32" r="26" fill="rgba(26, 115, 232, 0.25)" />
+        <path d="M32 10 L48 50 L32 41 L16 50 Z" fill="#1a73e8" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>
+      </svg>
+    `;
+
+    const marker = new maplibregl.Marker({
+      element: el,
+      pitchAlignment: 'map',
+      rotationAlignment: 'map'
+    })
+      .setLngLat(currentPos)
+      .addTo(map);
+
+    // İki koordinat arası açı (Bearing) hesabı
+    function calculateBearing(start, end) {
+      const toRad = deg => deg * Math.PI / 180;
+      const toDeg = rad => rad * 180 / Math.PI;
+      const [lon1, lat1] = start.map(toRad);
+      const [lon2, lat2] = end.map(toRad);
+      const y = Math.sin(lon2 - lon1) * Math.cos(lat2);
+      const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(lon2 - lon1);
+      return (toDeg(Math.atan2(y, x)) + 360) % 360;
+    }
+
+    // OSRM Rota Çizimi
+    async function drawRoute(start, dest) {
+      try {
+        const url = `https://project-osrm.org{start[0]},${start[1]};${dest[0]},${dest[1]}?overview=full&geometries=geojson`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!data.routes || !data.routes.length) return;
+
+        const geojson = {
+          type: 'Feature',
+          geometry: data.routes[0].geometry
+        };
+
+        if (map.getSource('route')) {
+          map.getSource('route').setData(geojson);
+        } else {
+          map.addSource('route', { type: 'geojson', data: geojson });
+          map.addLayer({
+            id: 'route-line',
+            type: 'line',
+            source: 'route',
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: {
+              'line-color': '#1a73e8',
+              'line-width': 9
+            }
+          });
+        }
+      } catch (e) {
+        console.error('Rota hatasi:', e);
+      }
+    }
+
+    // Haritaya dokunulan yere otomatik OSRM rotası çizer (butonsuz kullanım için)
+    map.on('click', (e) => {
+      const dest = [e.lngLat.lng, e.lngLat.lat];
+      drawRoute(currentPos, dest);
+    });
+
+    // Gerçek Zamanlı GPS Takibi ve Kamera Dönüşü
+    if ('geolocation' in navigator) {
+      navigator.geolocation.watchPosition(
+        (pos) => {
+          const newPos = [pos.coords.longitude, pos.coords.latitude];
+          let heading = pos.coords.heading;
+
+          if (heading === null || isNaN(heading)) {
+            if (lastPos && (lastPos[0] !== newPos[0] || lastPos[1] !== newPos[1])) {
+              heading = calculateBearing(lastPos, newPos);
+            } else {
+              heading = currentBearing;
+            }
+          }
+
+          currentBearing = heading;
+          lastPos = currentPos;
+          currentPos = newPos;
+
+          marker.setLngLat(currentPos);
+          marker.setRotation(currentBearing);
+
+          map.easeTo({
+            center: currentPos,
+            bearing: currentBearing,
+            pitch: 65,
+            zoom: 18,
+            padding: { top: 400, bottom: 0, left: 0, right: 0 },
+            duration: 500
+          });
+        },
+        (err) => console.warn('GPS bekleniyor:', err),
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+      );
+    }
+  </script>
+</body>
+</html>
